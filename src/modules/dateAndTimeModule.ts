@@ -3,8 +3,8 @@ import { ModuleContext } from "./contracts.js";
 
 interface DateTimeConfig {
   payload?: {
-    latitude?: number;
-    longitude?: number;
+    city?: string;
+    weatherApiKey?: string;
     timezone?: string;
   };
 }
@@ -15,18 +15,22 @@ interface DateTimeData {
   temperature: number | null;
   cloudCover: number | null,
   humidity: number | null,
-  aqi: number | null
+  aqi: number | null,
+  aqiCategory: string | null,
+  aqiCategoryIndex: number | null,
+  weatherCode: number | null,
+  weatherType: string | null,
 }
 
 interface WeatherData {
   temperature: number;
   cloudCover: number;
   weatherCode: number;
+  weatherType: string;
   humidity: number;
-}
-
-interface AqiData {
-    aqi: number
+  aqi: number;
+  aqiCategory: string;
+  aqiCategoryIndex: number;
 }
 
 export class DateTimeModule extends BaseModule<DateTimeConfig, DateTimeData> {
@@ -37,19 +41,14 @@ export class DateTimeModule extends BaseModule<DateTimeConfig, DateTimeData> {
         config: DateTimeConfig,
         context: ModuleContext,
     ) {
-        const latitude = config.payload?.latitude ?? 28.9833;
-        const longitude = config.payload?.longitude ?? 77.7;
         const timezone = this.validTimezone(config.payload?.timezone);
-        const [weather, aqi] = await Promise.all([
-            this.fetchWeather(latitude, longitude, timezone).catch((error: unknown) => {
-                console.error("Failed to fetch weather from Open-Meteo:", error);
-                return null;
-            }),
-            this.fetchAqi(latitude, longitude, timezone).catch((error: unknown) => {
-                console.error("Failed to fetch air quality from Open-Meteo:", error);
-                return null;
-            }),
-        ])
+        const weather = await this.fetchWeather(
+            config.payload?.city?.trim() || "Meerut",
+            config.payload?.weatherApiKey ?? "",
+        ).catch((error: unknown) => {
+            console.error("Failed to fetch weather from WeatherAPI:", error);
+            return null;
+        });
         return {
             // en-US preserves the MM/DD/YYYY format consumed by the ESP while
             // timeZone makes the result independent of the server's timezone.
@@ -61,65 +60,51 @@ export class DateTimeModule extends BaseModule<DateTimeConfig, DateTimeData> {
             temperature: weather?.temperature ?? null,
             cloudCover: weather?.cloudCover ?? null,
             humidity: weather?.humidity ?? null,
-            aqi
+            aqi: weather?.aqi ?? null,
+            aqiCategory: weather?.aqiCategory ?? null,
+            aqiCategoryIndex: weather?.aqiCategoryIndex ?? null,
+            weatherCode: weather?.weatherCode ?? null,
+            weatherType: weather?.weatherType ?? null,
         }
     }
 
     private async fetchWeather(
-        latitude: number,
-        longitude: number,
-        timezone: string,
+        city: string,
+        apiKey: string,
     ): Promise<WeatherData> {
+        if (!apiKey.trim()) {
+            throw new Error("WeatherAPI key is not configured");
+        }
         const query = new URLSearchParams({
-            latitude: String(latitude),
-            longitude: String(longitude),
-            current: "temperature_2m,cloud_cover,weather_code,relative_humidity_2m",
-            timezone,
+            key: apiKey,
+            q: city,
+            aqi: "yes",
         });
         const response = await fetch(
-            `https://api.open-meteo.com/v1/forecast?${query.toString()}`
+            `https://api.weatherapi.com/v1/current.json?${query.toString()}`
         )
 
         if(!response.ok) {
             throw new Error(
-                `Weather API returned ${response.status}`
+                `WeatherAPI returned ${response.status}`
             );
         }
 
         const body = await response.json();
+        const current = body.current;
+        const weatherCode = current.condition.code;
+        const aqi = current.air_quality?.["us-epa-index"];
 
         return {
-            temperature: body.current.temperature_2m,
-            cloudCover: body.current.cloud_cover,
-            weatherCode: body.current.weather_code,
-            humidity: body.current.relative_humidity_2m,
+            temperature: current.temp_c,
+            cloudCover: current.cloud,
+            weatherCode,
+            weatherType: getWeatherType(weatherCode),
+            humidity: current.humidity,
+            aqi,
+            aqiCategory: getAqiCategory(aqi),
+            aqiCategoryIndex: aqi,
         };
-    }
-
-    private async fetchAqi(
-        latitude: number,
-        longitude: number,
-        timezone: string,
-    ): Promise<number> {
-        const query = new URLSearchParams({
-            latitude: String(latitude),
-            longitude: String(longitude),
-            current: "us_aqi,pm2_5,pm10",
-            timezone,
-        });
-        const response = await fetch(
-        `https://air-quality-api.open-meteo.com/v1/air-quality?${query.toString()}`,
-        );
-
-        if (!response.ok) {
-            throw new Error(
-                `AQI API returned status ${response.status}`,
-            );
-        }
-
-        const body = await response.json();
-
-        return body.current.us_aqi
     }
 
     private validTimezone(value: string | undefined): string {
@@ -132,4 +117,29 @@ export class DateTimeModule extends BaseModule<DateTimeConfig, DateTimeData> {
             return "Asia/Kolkata";
         }
     }
+}
+
+const weatherGroups: Record<string, number[]> = {
+    clear: [1000],
+    partlyCloudy: [1003],
+    cloudy: [1006, 1009],
+    drizzle: [1150, 1153],
+    lightRain: [1063, 1180, 1183, 1240],
+    moderateRain: [1186, 1189],
+    heavyRain: [1192, 1195, 1243, 1246],
+    thunderstorm: [1087, 1273, 1276],
+    fog: [1030, 1135, 1147],
+    freezingRain: [1072, 1168, 1171, 1198, 1201],
+    sleet: [1069, 1204, 1207, 1249, 1252],
+    snow: [1066, 1114, 1117, 1210, 1213, 1216, 1219, 1222, 1225, 1255, 1258],
+    ice: [1237, 1261, 1264],
+    snowThunderstorm: [1279, 1282],
+};
+
+function getWeatherType(code: number): string {
+    return Object.entries(weatherGroups).find(([, codes]) => codes.includes(code))?.[0] ?? "unknown";
+}
+
+function getAqiCategory(index: number): string {
+    return ["", "Good", "Moderate", "Unhealthy for sensitive groups", "Unhealthy", "Very unhealthy", "Hazardous"][index] ?? "Unknown";
 }
