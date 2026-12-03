@@ -1,5 +1,6 @@
 import { BaseModule } from "./baseModule.js";
 import { ModuleContext } from "./contracts.js";
+import { getWeatherApiKey } from "../weather/weatherApiService.js";
 
 interface DateTimeConfig {
   payload?: {
@@ -44,7 +45,7 @@ export class DateTimeModule extends BaseModule<DateTimeConfig, DateTimeData> {
         const timezone = this.validTimezone(config.payload?.timezone);
         const weather = await this.fetchWeather(
             config.payload?.city?.trim() || "Meerut",
-            config.payload?.weatherApiKey ?? "",
+            config.payload?.weatherApiKey ?? await getWeatherApiKey() ?? "",
         ).catch((error: unknown) => {
             console.error("Failed to fetch weather from WeatherAPI:", error);
             return null;

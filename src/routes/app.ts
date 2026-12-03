@@ -26,6 +26,7 @@ import {
     upstoxTokenConfigured,
     UpstoxProviderError,
 } from "../market/upstoxService.js";
+import { getWeatherApiKey, saveWeatherApiKey, weatherApiKeyConfigured } from "../weather/weatherApiService.js";
 
 export const app = express();
 
@@ -137,6 +138,25 @@ app.put("/api/upstox/token", requireBasicAuth, async (req, res) => {
         res.status(error instanceof UpstoxProviderError ? error.status : 500).json({
             error: error instanceof Error ? error.message : "Unable to save Upstox token",
         });
+    }
+});
+
+app.get("/api/weatherapi/key", requireBasicAuth, async (_req, res) => {
+    try { res.json({ configured: await weatherApiKeyConfigured() }); }
+    catch (error) { res.status(500).json({ error: error instanceof Error ? error.message : "Unable to read WeatherAPI key" }); }
+});
+
+app.put("/api/weatherapi/key", requireBasicAuth, async (req, res) => {
+    try {
+        if (typeof req.body?.apiKey !== "string") {
+            res.status(400).json({ error: "apiKey must be a string" });
+            return;
+        }
+        await saveWeatherApiKey(req.body.apiKey);
+        moduleDataService.clear();
+        res.json({ configured: true });
+    } catch (error) {
+        res.status(400).json({ error: error instanceof Error ? error.message : "Unable to save WeatherAPI key" });
     }
 });
 
